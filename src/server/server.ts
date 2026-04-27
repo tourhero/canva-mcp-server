@@ -51,6 +51,17 @@ const ASSETS_DIR = path.resolve(ROOT_DIR, "assets");
 const authSessions = new Map<string, { accessToken: string; refreshToken: string; expiresAt: number }>();
 const pendingAuthStates = new Map<string, { sessionId: string; createdAt: number; codeVerifier: string }>();
 
+// Pre-load tokens from environment variables if set, skipping the OAuth flow.
+const ENV_SESSION_ID = "env-default";
+if (process.env.CANVA_ACCESS_TOKEN) {
+  authSessions.set(ENV_SESSION_ID, {
+    accessToken: process.env.CANVA_ACCESS_TOKEN,
+    refreshToken: process.env.CANVA_REFRESH_TOKEN || "",
+    expiresAt: Date.now() + 3600 * 1000, // assume ~1 hr; auto-refreshed if CANVA_REFRESH_TOKEN is set
+  });
+  console.log("[server] Pre-loaded Canva tokens from environment variables — OAuth flow will be skipped.");
+}
+
 function readWidgetHtml(componentName: string): string {
   if (!fs.existsSync(ASSETS_DIR)) {
     throw new Error(
@@ -1031,6 +1042,11 @@ function createCanvaServer(sessionId: string): Server {
       
       if (authSessions.has(sessionId)) {
         accessToken = await getValidAccessToken(sessionId);
+      } else if (authSessions.has(ENV_SESSION_ID)) {
+        // Use pre-loaded env tokens and copy them into this session so future
+        // tool calls and any token refreshes are stored per-session.
+        accessToken = await getValidAccessToken(ENV_SESSION_ID);
+        authSessions.set(sessionId, { ...authSessions.get(ENV_SESSION_ID)! });
       } else {
         // Fallback: Check for Authorization header stored in session (from HTTP request)
         // This allows tokens from user profile to be passed via headers
